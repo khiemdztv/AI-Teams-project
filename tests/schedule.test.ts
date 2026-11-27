@@ -95,6 +95,17 @@ describe('what a job asks', () => {
     expect(jobPrompt('morning', vn('2026-11-05T08:50:00'))).toContain('since="2026-11-04T17:00:00+07:00"')
   })
 
+  test("the morning digest (27/11): today's date searched in last week's mail, one fixed opening, no memory line", () => {
+    const thursday = jobPrompt('morning', vn('2026-11-26T07:00:00'))
+    expect(thursday).toContain('mail_list_messages since="2026-11-19T00:00:00+07:00"')
+    expect(thursday).toContain('"26/11", "26 Nov", "Nov 26"')
+    expect(thursday).toContain('bản tin sáng Thứ Năm 26/11 (từ 17:00 hôm qua)')
+    expect(thursday).toContain('Không có dòng "Đã cập nhật memory"')
+    const monday = jobPrompt('morning', vn('2026-11-02T07:00:00'))
+    expect(monday).toContain('bản tin sáng Thứ Hai 02/11 (từ 17:00 thứ Sáu)')
+    expect(monday).toContain('"2/11", "2 Nov", "Nov 2"')
+  })
+
   test('the end-of-day check looks at the next working day and asks what to note', () => {
     const friday = jobPrompt('evening', vn('2026-11-06T16:45:00'))
     expect(friday).toContain('since="2026-11-09", until="2026-11-09"')
