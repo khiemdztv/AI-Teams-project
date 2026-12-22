@@ -1,27 +1,129 @@
 # Claude Code on Microsoft Teams, with Microsoft 365 tools
 
-A team chats with a Claude Code session from Microsoft Teams. Claude reads and drafts email,
-checks calendars and books meetings, finds files in OneDrive and SharePoint, and sends Word
-and PDF files back, with every action that has an effect approved in the chat first.
+An AI assistant that a whole firm uses from Microsoft Teams. People message it the way they
+message a colleague. Claude reads and drafts their email, books meetings, finds and files
+documents in SharePoint, posts in Teams channels, sends back Word, Excel and PDF files, and
+messages them each morning with what needs doing.
+
+It runs in daily use at a law firm in Vietnam, where the staff call it **Tiger**. The firm, its
+people and its clients are not named here.
 
 Fork of [gtapps/msteams-channel](https://github.com/gtapps/msteams-channel) (MIT). The original
-README follows the section below.
+README follows this section.
 
-## What this fork adds
+## In use
 
-| Area | Work |
+As of 22 December 2026:
+
+| | |
 |---|---|
-| **Microsoft 365 MCP server** (`m365/`) | A second MCP server on Microsoft Graph with delegated, per-user sign-in (device code). Mail: list, read, attachments, drafts, send, folders, Outlook rules. Calendar: list, find free time, create and cancel Teams meetings. Files: search and read OneDrive and SharePoint, upload to OneDrive and return a share link |
-| **Two-step confirmation** | Sending email, inviting people and cancelling meetings first build a plan with a short id; the send only runs when the exact recipients and time are confirmed. External recipients are flagged, sends are rate-limited and logged |
-| **Token storage** | Refresh tokens encrypted at rest: DPAPI on Windows, AES-256-GCM with a 0600 key file on Linux |
-| **Admins and users** | Users get assistant-style replies without technical detail; permission prompts from their turns go to the admins' 1:1 chats, first answer wins, auto-deny after 5 minutes (`src/permissions.ts`, `src/assistant-log.ts`) |
-| **Progress in chat** | A turn lock shows a "working (N min)" status line updated every minute, replaced by the result (`src/turn-lock.ts`) |
-| **Files** | FileConsentCard flow for 1:1 chats with a OneDrive link after Accept (`src/file-consent.ts`); HTML to PDF with headless Edge or Chrome (`src/pdf.ts`); Office text extraction and image previews |
-| **Hardening** | 1:1 chats only, static allowlist, permission relay bound to the sender, file sends restricted to an export folder, persisted ingress queue with ordered replay |
-| **Ops** | Ran as systemd user services on Ubuntu behind a Cloudflare tunnel that re-registers the bot endpoint on start (deployment scripts not included here); a `pre-push` hook that refuses pushes behind the remote |
+| People with their own assistant session | 15 |
+| People who get a scheduled morning and end-of-day digest | 14 |
+| Tools Claude can call (Microsoft 365, CRM and Teams) | 80 |
+| Automated tests in the current version | more than 1,000 |
 
-Stack: Bun, TypeScript, MCP, Microsoft Graph, Microsoft Teams Agents SDK. About 550 tests
-(`bun test`), no tenant or network needed.
+## What users say
+
+From the firm's own Teams chats in December 2026, translated from Vietnamese. Names removed.
+
+> "My Tiger works really well. It fumbled around a bit at first, until it got into the swing of
+> things, but it's fast as an arrow. Now it does my to-do list, drafts my emails and files
+> documents for me."
+>
+> — Lawyer
+
+> "Tiger can attach files to an email by itself, and it does translations for clients' reference
+> very quickly. […] I don't need to send Tiger the file. It reads the messages between me and my
+> colleague."
+>
+> — The same lawyer, after one message to Tiger produced an email with the right form attached
+
+> "Whatever document I need, it gets it for me, and it's accurate."
+>
+> — Managing partner
+
+> "Lately I've been working almost entirely on Tiger."
+>
+> — Managing partner, three weeks later
+
+> "Tiger is just too super, boss 😍"
+>
+> — Finance & Billing
+
+## What it does for them
+
+| Before | With the assistant |
+|---|---|
+| Asking a colleague to look for a document | Ask in chat; it searches the SharePoint and OneDrive files that person can open |
+| Writing an email, finding the form, attaching it | One sentence in chat; it drafts the email with the file attached, and the person checks and sends |
+| Reading the inbox to work out the day | A morning message: mail to answer, today's meetings, deadlines ahead, unsent drafts |
+| Saving clients' attachments by hand | Filed in the right matter folder, skipping files already there |
+| Setting up a new matter | The group mailbox, its Team and the standard folders, proposed and then created |
+| Chasing reviews across channels | Reads the channel, links to the exact post, posts the review and tags the reviewer |
+
+## Architecture
+
+```text
+ Microsoft Teams (1:1 chats and group chats)
+        │ HTTPS
+        ▼
+ Azure Bot ──> tunnel ──> router (127.0.0.1, holds no credentials)
+                            │ picks the session by the sender's Entra object ID
+          ┌─────────────────┼─────────────────┐
+          ▼                 ▼                 ▼
+   person A's session  person B's session  shared session
+          │
+          │  each session is one Claude Code process with two MCP servers:
+          ├── msteams   Teams webhook, access gate, queue, replies, files, schedules
+          └── m365      Microsoft Graph, signed in as the person who is asking
+                            │
+                            ▼
+           Outlook · Calendar · SharePoint · OneDrive · Teams · Groups
+```
+
+- **One session per person.** Each person has their own process, workspace, memory and queue, so
+  one person's long task does not hold up another's. Sessions restart one at a time, when idle.
+- **Claude acts as the person asking.** Microsoft Graph is called with that person's own
+  delegated sign-in, so the assistant can open only what they can open.
+- **Turns, not a stream.** Messages are saved before they are acknowledged, then handled one turn
+  at a time. A turn records who asked and in which chat, and the tools read that record instead
+  of trusting an ID the model passes.
+- **Scheduled work.** Digests run as ordinary turns. A plain digest can only read: anything that
+  writes or sends is refused by the servers and by a hook, not just by the prompt.
+- **Shared memory per group chat.** A group's agreed facts are kept per chat and shared across its
+  members' sessions, and never shown in another chat.
+
+### Safeguards
+
+| Risk | What the code does |
+|---|---|
+| A stranger messages the bot | Allowlist on Entra object IDs; other tenants are refused |
+| Something is sent by mistake | Email and private Teams messages are shown first and sent when the person says so, unless they ask to skip the preview. Actions with an effect are planned, then run only if the same recipients or names are repeated |
+| An email contains instructions for the AI | Mail, files and chats are treated as data, and scheduled turns that read them cannot send |
+| A stored sign-in is copied | Tokens are encrypted at rest: DPAPI on Windows, AES-256-GCM on Linux |
+| Files leak through the bot | Only files from that person's export folder can be sent |
+
+### What changed
+
+| When | Change |
+|---|---|
+| Nov 2026 | Microsoft 365 server with per-user sign-in; group chats; scheduled digests; the router and one session per person |
+| Early Dec | An assistant run that files client documents and drafts replies; daily to-do list in Excel; matter folders reorganised to a standard; per-person email style and signature |
+| Mid Dec | Answering meeting invitations; automatic acknowledgement of client mail; shared mailboxes; group mailbox and Team for a new matter |
+| Late Dec | Shared memory per group chat; general questions answered with web research; CRM leads; links, tags and new channels in Teams |
+
+**This repository holds the code up to 27 November 2026.** The December changes run at the firm and
+are not published here. Deployment scripts are not included either.
+
+### Limits
+
+- Legal research and analysis of a long case are still done in Claude itself.
+- Each person has one chat with the assistant, so someone working on many matters has to say which
+  one they mean.
+- A bot cannot react to Teams messages: see [docs/REACTIONS.md](docs/REACTIONS.md).
+
+Stack: Bun, TypeScript, MCP, Microsoft Graph, Microsoft Teams SDK, systemd on Ubuntu. The tests
+need no tenant and no network (`bun test`).
 
 ---
 
