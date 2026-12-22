@@ -38,6 +38,11 @@ jobs:
         run: bun run typecheck
 
       - name: Test
-        # MSTEAMS_* is unset on purpose. If a future test starts depending on
-        # ambient credentials it fails here rather than passing locally only.
+        # MSTEAMS_* credentials are unset on purpose. If a future test starts depending
+        # on ambient credentials it fails here rather than passing locally only.
         run: bun test
+        env:
+          # Not a credential: the browser that prints the PDF test. The runner image
+          # ships Edge with its sandbox helper not setuid root, so Edge aborts at
+          # start; Chrome on the same image prints with its sandbox on.
+          MSTEAMS_EDGE_PATH: /usr/bin/google-chrome
